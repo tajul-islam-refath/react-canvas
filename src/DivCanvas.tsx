@@ -1,0 +1,503 @@
+import { useCallback, useRef, useState } from "react";
+
+type Rect = {
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  fillColor: string;
+  topLeftRadius: number;
+  topRightRadius: number;
+  bottomLeftRadius: number;
+  bottomRightRadius: number;
+};
+
+const generateId = () => {
+  return Date.now().toString() + Math.random().toString(36).substring(2, 9);
+};
+
+const DivCanvas = () => {
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  const [mousePosition, setMousePosition] = useState({ x: 0, y: 0 });
+  const drawingStateRef = useRef<{
+    isDrawing: boolean;
+    isDragging: boolean;
+    startX: number;
+    startY: number;
+    dragOffsetX: number;
+    dragOffsetY: number;
+    selectRect: Rect | null;
+    clickStartTime: number;
+    hasMoved: boolean;
+    fillColor: string;
+  }>({
+    isDrawing: false,
+    isDragging: false,
+    startX: 0,
+    startY: 0,
+    dragOffsetX: 0,
+    dragOffsetY: 0,
+    selectRect: null,
+    clickStartTime: 0,
+    hasMoved: false,
+    fillColor: "gray",
+  });
+
+  const [rectList, setRectList] = useState<Rect[]>([]);
+  const [tempRect, setTempRect] = useState<Omit<Rect, "id"> | null>(null);
+
+  const FILE_COLORS = [
+    "gray",
+    "red",
+    "green",
+    "blue",
+    "yellow",
+    "pink",
+    "purple",
+  ];
+  const BORDER_RADIUS = 15;
+  const MIN_SIZE = 35;
+  const CLICK_TIME_THRESHOLD = 150;
+
+  const getMousePosition = useCallback((e: React.MouseEvent | MouseEvent) => {
+    const container = containerRef.current;
+    if (!container) return { x: 0, y: 0 };
+    const rect = container.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    return { x, y };
+  }, []);
+
+  const getRectAtPosition = useCallback(
+    (currentX: number, currentY: number) => {
+      // Iterate in reverse to select the top-most rect (visually) if they overlap
+      // Although the original code used find which finds the first one (bottom-most in rendering order usually)
+      // Let's stick to original logic for now: rectList.find
+      return rectList.find((rect) => {
+        const { x, y, width, height } = rect;
+
+        return (
+          x <= currentX &&
+          x + width >= currentX &&
+          y <= currentY &&
+          y + height >= currentY
+        );
+      });
+    },
+    [rectList]
+  );
+
+  const shouldCutRect = useCallback(
+    (rect: Rect, crosshairX: number, crosshairY: number) => {
+      const verticalIntersect =
+        rect.x < crosshairX && rect.x + rect.width > crosshairX;
+      const horizontalIntersect =
+        rect.y < crosshairY && rect.y + rect.height > crosshairY;
+
+      return verticalIntersect || horizontalIntersect;
+    },
+    []
+  );
+
+  const isAboveMinSize = useCallback(
+    (rect: Rect, selectRect: Rect | null, startX: number) => {
+      let { width, height } = rect;
+      if (width > MIN_SIZE && height > MIN_SIZE) {
+        return true;
+      } else {
+        if (width < MIN_SIZE && height > MIN_SIZE + 5) {
+          return true;
+        } else if (height < MIN_SIZE && width > MIN_SIZE + 5) {
+          return true;
+        } else {
+          if (selectRect && selectRect?.id === rect?.id && startX) {
+            setRectList((preR) => {
+              let index = preR.findIndex((r) => r.id === rect?.id);
+              if (index > -1) {
+                let moveX = startX - rect.x;
+                let mx = rect.x + moveX;
+                preR[index].x = mx;
+                return [...preR];
+              } else {
+                return preR;
+              }
+            });
+          }
+        }
+      }
+    },
+    []
+  );
+
+  const cutReact = useCallback((rect: Rect, mouseX: number, mouseY: number) => {
+    const { x, y, width, height } = rect;
+    const rightEdge = x + width;
+    const bottomEdge = y + height;
+
+    let newRectList: Rect[] = [];
+
+    const verticalIntersect = rect.x < mouseX && rightEdge > mouseX;
+    const horizontalIntersect = rect.y < mouseY && bottomEdge > mouseY;
+
+    if (verticalIntersect && horizontalIntersect) {
+      // top left
+      if (mouseX - x > 1 && mouseY - y > 1) {
+        newRectList.push({
+          id: generateId(),
+          x,
+          y,
+          width: mouseX - x,
+          height: mouseY - y,
+          fillColor: rect.fillColor,
+          topLeftRadius: rect.topLeftRadius,
+          topRightRadius: 0,
+          bottomLeftRadius: 0,
+          bottomRightRadius: 0,
+        });
+      }
+      // top right
+      if (rightEdge - mouseX > 1 && mouseY - y > 1) {
+        newRectList.push({
+          id: generateId(),
+          x: mouseX,
+          y,
+          width: rightEdge - mouseX,
+          height: mouseY - y,
+          fillColor: rect.fillColor,
+          topLeftRadius: 0,
+          topRightRadius: rect.topRightRadius,
+          bottomLeftRadius: 0,
+          bottomRightRadius: 0,
+        });
+      }
+
+      // bottom left
+      if (mouseX - x > 1 && bottomEdge - mouseY > 1) {
+        newRectList.push({
+          id: generateId(),
+          x,
+          y: mouseY,
+          width: mouseX - x,
+          height: bottomEdge - mouseY,
+          fillColor: rect.fillColor,
+          topLeftRadius: 0,
+          topRightRadius: 0,
+          bottomLeftRadius: rect.bottomLeftRadius,
+          bottomRightRadius: 0,
+        });
+      }
+      // bottom right
+      if (rightEdge - mouseX > 1 && bottomEdge - mouseY > 1) {
+        newRectList.push({
+          id: generateId(),
+          x: mouseX,
+          y: mouseY,
+          width: rightEdge - mouseX,
+          height: bottomEdge - mouseY,
+          fillColor: rect.fillColor,
+          topLeftRadius: 0,
+          topRightRadius: 0,
+          bottomLeftRadius: 0,
+          bottomRightRadius: rect.bottomRightRadius,
+        });
+      }
+    } else if (verticalIntersect) {
+      // left
+      if (mouseX - x > 1) {
+        newRectList.push({
+          id: generateId(),
+          x,
+          y,
+          width: mouseX - x,
+          height,
+          fillColor: rect.fillColor,
+          topLeftRadius: rect.topLeftRadius,
+          topRightRadius: 0,
+          bottomLeftRadius: rect.bottomLeftRadius,
+          bottomRightRadius: 0,
+        });
+      }
+      // right
+      if (rightEdge - mouseX > 1) {
+        newRectList.push({
+          id: generateId(),
+          x: mouseX,
+          y,
+          width: rightEdge - mouseX,
+          height,
+          fillColor: rect.fillColor,
+          topLeftRadius: 0,
+          topRightRadius: rect.topRightRadius,
+          bottomLeftRadius: 0,
+          bottomRightRadius: rect.bottomRightRadius,
+        });
+      }
+    } else if (horizontalIntersect) {
+      // top
+      if (mouseY - y > 1) {
+        newRectList.push({
+          id: generateId(),
+          x,
+          y,
+          width,
+          height: mouseY - y,
+          fillColor: rect.fillColor,
+          topLeftRadius: rect.topLeftRadius,
+          topRightRadius: rect.topRightRadius,
+          bottomLeftRadius: 0,
+          bottomRightRadius: 0,
+        });
+      }
+      // bottom
+      if (bottomEdge - mouseY > 1) {
+        newRectList.push({
+          id: generateId(),
+          x,
+          y: mouseY,
+          width,
+          height: bottomEdge - mouseY,
+          fillColor: rect.fillColor,
+          topLeftRadius: 0,
+          topRightRadius: 0,
+          bottomLeftRadius: rect.bottomLeftRadius,
+          bottomRightRadius: rect.bottomRightRadius,
+        });
+      }
+    }
+
+    return newRectList;
+  }, []);
+
+  const cutAllInterReact = useCallback(
+    (
+      crosshairX: number,
+      crosshairY: number,
+      selectRect: Rect | null,
+      startX: number
+    ) => {
+      setRectList((prev) => {
+        const cutRectList = prev.filter(
+          (rect) =>
+            shouldCutRect(rect, crosshairX, crosshairY) &&
+            isAboveMinSize(rect, selectRect, startX)
+        );
+
+        if (cutRectList.length === 0) return prev;
+
+        const newRectList = [...prev];
+
+        cutRectList.forEach((cutRect) => {
+          const index = newRectList.findIndex((rect) => cutRect.id === rect.id);
+          if (index > -1) {
+            const cutRects = cutReact(cutRect, crosshairX, crosshairY);
+            newRectList.splice(index, 1, ...cutRects);
+          }
+        });
+
+        return newRectList;
+      });
+    },
+    [shouldCutRect, isAboveMinSize, cutReact]
+  );
+
+  const handleRectMove = useCallback(
+    (selectRect: Rect | null, x: number, y: number) => {
+      if (!selectRect) return;
+
+      setRectList((prev) =>
+        prev.map((rect) => {
+          if (rect.id === selectRect.id) {
+            return {
+              ...rect,
+              x: x - drawingStateRef.current.dragOffsetX,
+              y: y - drawingStateRef.current.dragOffsetY,
+            };
+          }
+          return rect;
+        })
+      );
+    },
+    [setRectList]
+  );
+
+  const handleMouseMove = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      const { x, y } = getMousePosition(e);
+      setMousePosition({ x, y });
+      const state = drawingStateRef.current;
+
+      if (state.isDragging && state.selectRect) {
+        handleRectMove(state.selectRect, x, y);
+      } else if (state.isDrawing) {
+        state.hasMoved = true;
+
+        state.dragOffsetX = x - state.startX;
+        state.dragOffsetY = y - state.startY;
+        const width = Math.abs(state.dragOffsetX);
+        const height = Math.abs(state.dragOffsetY);
+
+        setTempRect({
+          x: Math.min(state.startX, x),
+          y: Math.min(state.startY, y),
+          width: Math.abs(width),
+          height: Math.abs(height),
+          fillColor: state.fillColor,
+          topLeftRadius: BORDER_RADIUS,
+          topRightRadius: BORDER_RADIUS,
+          bottomLeftRadius: BORDER_RADIUS,
+          bottomRightRadius: BORDER_RADIUS,
+        });
+      }
+    },
+    [getMousePosition, handleRectMove]
+  );
+
+  const handleMouseDown = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      const { x, y } = getMousePosition(e);
+      const state = drawingStateRef.current;
+      state.clickStartTime = Date.now();
+      state.hasMoved = false;
+      const currentRectAtThisPosition = getRectAtPosition(x, y);
+
+      if (currentRectAtThisPosition) {
+        state.selectRect = currentRectAtThisPosition;
+        state.isDragging = true;
+        state.dragOffsetX = x - currentRectAtThisPosition.x;
+        state.dragOffsetY = y - currentRectAtThisPosition.y;
+
+        const container = containerRef.current;
+        if (!container) return;
+        container.style.cursor = "grabbing";
+      } else {
+        state.isDrawing = true;
+        state.startX = x;
+        state.startY = y;
+      }
+    },
+    [getMousePosition, getRectAtPosition]
+  );
+
+  const handleMouseUp = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      const state = drawingStateRef.current;
+      const container = containerRef.current;
+      const { x, y } = getMousePosition(e);
+
+      if (container) {
+        container.style.cursor = "crosshair";
+      }
+
+      const clickDuration = Date.now() - state.clickStartTime;
+
+      if (clickDuration < CLICK_TIME_THRESHOLD && !state.hasMoved) {
+        cutAllInterReact(x, y, state.selectRect, state.dragOffsetX);
+      } else if (state.hasMoved && tempRect) {
+        const rect = {
+          ...tempRect,
+          id: generateId(),
+        };
+        setRectList((prev) => [...prev, rect]);
+        setTempRect(null);
+        state.fillColor =
+          FILE_COLORS[Math.floor(Math.random() * FILE_COLORS.length)];
+      }
+
+      state.selectRect = null;
+      state.isDragging = false;
+      state.clickStartTime = 0;
+      state.isDrawing = false;
+    },
+    [tempRect, getMousePosition, cutAllInterReact]
+  );
+
+  return (
+    <div
+      ref={containerRef}
+      onMouseMove={handleMouseMove}
+      onMouseDown={handleMouseDown}
+      onMouseUp={handleMouseUp}
+      style={{
+        width: "100vw",
+        height: "100vh",
+        backgroundColor: "#99c2ff",
+        position: "relative",
+        overflow: "hidden",
+        cursor: "crosshair",
+      }}
+    >
+      {/* Render Rects */}
+      {rectList.map((rect) => (
+        <div
+          key={rect.id}
+          style={{
+            position: "absolute",
+            left: rect.x,
+            top: rect.y,
+            width: rect.width,
+            height: rect.height,
+            backgroundColor: rect.fillColor,
+            border: "1px solid #000",
+            borderTopLeftRadius: rect.topLeftRadius,
+            borderTopRightRadius: rect.topRightRadius,
+            borderBottomLeftRadius: rect.bottomLeftRadius,
+            borderBottomRightRadius: rect.bottomRightRadius,
+            pointerEvents: "none", // Let events pass through to container for simplicity in this implementation, or we can attach handlers here too.
+            // Actually, if we want to select them, we need to know if we clicked on them.
+            // The current implementation uses getRectAtPosition on the container click, so pointerEvents: none is fine and maybe better to avoid bubbling issues if we rely on container coordinates.
+          }}
+        />
+      ))}
+
+      {/* Render Temp Rect */}
+      {tempRect && (
+        <div
+          style={{
+            position: "absolute",
+            left: tempRect.x,
+            top: tempRect.y,
+            width: tempRect.width,
+            height: tempRect.height,
+            backgroundColor: tempRect.fillColor,
+            border: "1px solid #000",
+            borderTopLeftRadius: tempRect.topLeftRadius,
+            borderTopRightRadius: tempRect.topRightRadius,
+            borderBottomLeftRadius: tempRect.bottomLeftRadius,
+            borderBottomRightRadius: tempRect.bottomRightRadius,
+            pointerEvents: "none",
+          }}
+        />
+      )}
+
+      {/* Render Crosshair */}
+      {/* Vertical Line */}
+      <div
+        style={{
+          position: "absolute",
+          left: mousePosition.x,
+          top: 0,
+          width: 1,
+          height: "100%",
+          backgroundColor: "#000",
+          pointerEvents: "none",
+        }}
+      />
+      {/* Horizontal Line */}
+      <div
+        style={{
+          position: "absolute",
+          left: 0,
+          top: mousePosition.y,
+          width: "100%",
+          height: 1,
+          backgroundColor: "#000",
+          pointerEvents: "none",
+        }}
+      />
+    </div>
+  );
+};
+
+export default DivCanvas;
